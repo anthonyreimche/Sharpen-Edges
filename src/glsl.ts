@@ -11,22 +11,25 @@
 // / 100, L* split into a half float and its remainder so that the state stays
 // near float precision through the iterations. The first draw reads RGB, so it
 // converts each of the 17 texels it needs to Lab; the later ones fetch the
-// carried state exactly. The last draw writes (L*, a*, b*) / 100 into the rgb
-// the inline gets, which is the one place the state is rounded to a half
-// float, rounded to the nearest by the shader itself (D3D11 truncates a store
-// toward 0, SwiftShader rounds it, and the bias would add up over the draws).
-// The input the passes read was stored by the host, in whichever rounding the
-// back end has, and the inline measures its change from that same rounding.
-// The inline converts that back and adds what the passes changed to the
-// pixel it started with, measured from the same rounding of the input, so a
-// pixel the passes left alone (the two outer rows and columns, L* 92 and up)
-// comes out as it went in.
+// carried state exactly. A draw adds its change to the state it carried, so a
+// pixel it leaves alone carries on bit for bit.
+//
+// The last draw writes what the passes changed since the stage's input, in
+// (L*, a*, b*) / 100, into the rgb the inline gets: it fetches the input again
+// (fetchInput) and carries it as the first draw did, so a pixel the passes
+// left alone (the two outer rows and columns, L* 92 and up) writes exactly 0.
+// It rounds to a half float itself, as D3D11 truncates a store toward 0 where
+// SwiftShader rounds it. The inline adds that change to the Lab of the pixel it
+// gets. That pixel is not always the texel the passes read: the host draws the
+// stage's input in the source's own frame, so a lens's vignetting measured
+// before its distortion warp lands elsewhere, and the inline samples the pass
+// target filtered at the view's scale. Only the change crosses that gap.
 //
 // The constants and helpers are function-local on purpose: a helper block is
 // emitted again for every mask that copies the stage, and a global would be
 // declared twice.
 
-import { CHANNEL_GAIN, EPS2, L_LIMIT, STATE_SCALE, TAPS } from "./model";
+import { CHANNEL_GAIN, EPS2, L_LIMIT, RANGES, STATE_SCALE, STEADY_DIAGONAL_LIFT, STEADY_FLOOR, STEADY_THIRD_RAMPS, TAPS } from "./model";
 
 /** A GLSL float literal that always carries a decimal point. */
 export function glslLiteral(v: number): string {
@@ -41,8 +44,8 @@ export function glslLiteral(v: number): string {
 
 const lit = glslLiteral;
 
-/** Texels a draw reads. */
-export const MAX_TAPS_PER_DRAW = TAPS.length;
+/** Texels a draw reads: the stencil, and on the last draw the pixel's input. */
+export const MAX_TAPS_PER_DRAW = TAPS.length + 1;
 
 /** The stencil's texels by compass point, in the order of TAPS. */
 const NAMES = ["v", "W1", "E1", "W2", "E2", "N1", "S1", "N2", "S2", "NW", "SE", "NE", "SW", "NW2", "SE2", "NE2", "SW2"];
@@ -50,7 +53,7 @@ const NAMES = ["v", "W1", "E1", "W2", "E2", "N1", "S1", "N2", "S2", "NW", "SE", 
 /** The pass's taps as seEdge's arguments, one channel of each. */
 const args = (channel: "x" | "y" | "z"): string => TAPS.map((_, k) => `t${k}.${channel}`).join(", ");
 
-/** Lab and back, and the state's half-float rounding; used by the pass and the inline. */
+/** Lab and back; used by the pass and the inline. */
 export const SHARED_HELPERS = `
 // Color::XYZ2Lab on the sRGB working matrix: RGB to (L*, a*, b*).
 vec3 seLab(vec3 rgb) {
@@ -78,6 +81,9 @@ vec3 seRgb(vec3 lab) {
   float y = lab.x > 8.0 ? fy * fy * fy : lab.x / kappa;
   return fromXyz * vec3(x, y, z);
 }
+`;
+
+export const PASS_HELPERS = `${SHARED_HELPERS}
 // What a half-float store should do to a value, whichever back end stores it:
 // round to the nearest half (a value that already is one stores exactly).
 float seUlp(float v) {
@@ -91,12 +97,19 @@ float seHalfRound(float v) {
 }
 vec3 seHalf(vec3 v) { return vec3(seHalfRound(v.x), seHalfRound(v.y), seHalfRound(v.z)); }
 vec4 seHalf4(vec4 v) { return vec4(seHalf(v.xyz), seHalfRound(v.w)); }
-`;
-
-export const PASS_HELPERS = `${SHARED_HELPERS}
-// The carried state (L* hi, L* lo, a*, b*) / 100 as (L*, a*, b*).
+// The carried state (L* hi, L* lo, a*, b*) / 100 as (L*, a*, b*) / 100, exact:
+// a half plus a remainder below its rounding step needs fewer bits than a float.
+vec3 seCarried(vec4 s) {
+  return vec3(s.x + s.y, s.z, s.w);
+}
+// (L*, a*, b*) / 100 as a draw stores it and the next reads it back.
+vec3 seCarry(vec3 s) {
+  float hi = seHalfRound(s.x);
+  return vec3(hi + seHalfRound(s.x - hi), seHalfRound(s.y), seHalfRound(s.z));
+}
+// The carried state as (L*, a*, b*).
 vec3 seState(vec4 s) {
-  return vec3(s.x + s.y, s.z, s.w) * ${lit(STATE_SCALE)};
+  return seCarried(s) * ${lit(STATE_SCALE)};
 }
 // A texel in L*, a*, b*: converted from RGB on the first draw, else the carried state.
 vec3 seTap(ivec2 t) {
@@ -105,10 +118,29 @@ vec3 seTap(ivec2 t) {
 }
 float seSqr(float v) { return v * v; }
 float seIntp(float a, float b, float c) { return a * (b - c) + c; }
+// Steady's weight for one side s of a direction (s2 one further out): the
+// strict weight's factors, each difference held off 0 by the floor, at half
+// its power. The strict weight is 0 wherever two of the values it compares
+// match, which noise does all the time; there it swings the estimate to the
+// far side, and a change far under a level elsewhere moves it back.
+float seSoft(float x) { return sqrt(x * x + ${lit(STEADY_FLOOR * STEADY_FLOOR)}); }
+float seSteadyWeight(float v, float s, float s2, float p1, float p2, float q1, float q2) {
+  return sqrt(seSoft(s2 - s)) * seSoft(s - v) * seSoft(s - p1) * seSoft(s - p2) * sqrt(sqrt(seSoft(s - q1) * seSoft(s - q2)));
+}
 // One direction's estimate: the two sides' neighbours a and b (a2, b2 one
 // further out), the pair p across the line and the pair q across it two out.
-float seCandidate(float v, float contrast, float a, float a2, float b, float b2, float p1, float p2, float q1, float q2) {
+// Eased (Steady), the sides take seSteadyWeight, and the pull fades back to v
+// toward either end of the interval, where the strict test cuts it off
+// whatever its size.
+float seCandidate(float v, float contrast, float a, float a2, float b, float b2, float p1, float p2, float q1, float q2, bool eased) {
   if (!(v < max(a, b) && v > min(a, b))) return v;
+  if (eased) {
+    float wA = seSteadyWeight(v, a, a2, p1, p2, q1, q2);
+    float wB = seSteadyWeight(v, b, b2, p1, p2, q1, q2);
+    float estimate = seIntp(contrast, (a * wB + b * wA) / (wA + wB), v);
+    float u = min(abs(v - a), abs(v - b)) / abs(a - b);
+    return seIntp(smoothstep(0.0, 0.5, u), estimate, v);
+  }
   float f1 = abs(a2 - a);
   float f2 = a - v;
   float f3 = (a - p1) * (a - p2);
@@ -121,28 +153,38 @@ float seCandidate(float v, float contrast, float a, float a2, float b, float b2,
   f4 = sqrt(abs((b - q1) * (b - q2)));
   float difB = f1 * seSqr(f2 * f3) * f4;
   if (!(difB > 0.0)) return v;
+  if (!(difA + difB > 0.0)) return v;
   return seIntp(contrast, (a * difB + b * difA) / (difA + difB), v);
 }
 // MLsharpen's inner loop for one channel: its 17 values (the order of TAPS),
-// the channel's contrast gain, and the amount as a fraction and a third of it.
-float seEdge(${NAMES.map((n) => `float ${n}`).join(", ")}, float gain, float amount, float amountBy3) {
+// the channel's contrast gain, the strength (the amount as a fraction) and a
+// third of it, and whether the strict tests are eased (Steady).
+float seEdge(${NAMES.map((n) => `float ${n}`).join(", ")}, float gain, float strength, float strengthBy3, bool eased) {
   float wH = ${lit(EPS2)} + abs(E1 - W1);
   float wV = ${lit(EPS2)} + abs(S1 - N1);
   float s = 2.0 / (2.0 + abs(wH - wV));
-  float wD1 = ${lit(EPS2)} + abs(SE - NW) * s;
-  float wD2 = ${lit(EPS2)} + abs(SW - NE) * s;
+  // Eased, both diagonal differences are lifted before their ratio: near 0,
+  // as on two flat diagonals, the bare ratio swings by orders of magnitude.
+  float lift = eased ? ${lit(STEADY_DIAGONAL_LIFT)} : 0.0;
+  float wD1 = ${lit(EPS2)} + abs(SE - NW) * s + lift;
+  float wD2 = ${lit(EPS2)} + abs(SW - NE) * s + lift;
   s = wD1;
   wD1 /= wD2;
   wD2 /= s;
   float contrast = min(sqrt(seSqr(E1 - W1) + seSqr(S1 - N1)) * gain, 1.0);
-  float lumH = seCandidate(v, contrast, W1, W2, E1, E2, N1, S1, N2, S2);
-  float lumV = seCandidate(v, contrast, N1, N2, S1, S2, W1, E1, W2, E2);
-  float lumD1 = seCandidate(v, contrast, NW, NW2, SE, SE2, NE, SW, NE2, SW2);
-  float lumD2 = seCandidate(v, contrast, SW, SW2, NE, NE2, NW, SE, NW2, SE2);
-  // Not to sharpen diagonals too much: a third of the amount where one axis is much flatter.
+  float lumH = seCandidate(v, contrast, W1, W2, E1, E2, N1, S1, N2, S2, eased);
+  float lumV = seCandidate(v, contrast, N1, N2, S1, S2, W1, E1, W2, E2, eased);
+  float lumD1 = seCandidate(v, contrast, NW, NW2, SE, SE2, NE, SW, NE2, SW2, eased);
+  float lumD2 = seCandidate(v, contrast, SW, SW2, NE, NE2, NW, SE, NW2, SE2, eased);
+  // Not to sharpen diagonals too much: a third of the strength where one axis is much flatter.
+  // Eased, that third ramps in and out across the same ratios.
   float lo = min(wH, wV);
   float hi = max(wH, wV);
-  float weight = lo > 0.05 * hi ? (lo < 0.45 * hi ? amountBy3 : amount) : amount;
+  float weight = lo > 0.05 * hi ? (lo < 0.45 * hi ? strengthBy3 : strength) : strength;
+  if (eased) {
+    float ratio = lo / hi;
+    weight = strength - (strength - strengthBy3) * smoothstep(${lit(STEADY_THIRD_RAMPS[0])}, ${lit(STEADY_THIRD_RAMPS[1])}, ratio) * (1.0 - smoothstep(${lit(STEADY_THIRD_RAMPS[2])}, ${lit(STEADY_THIRD_RAMPS[3])}, ratio));
+  }
   return seIntp(weight, (lumH * wH + lumV * wV + lumD1 * wD1 + lumD2 * wD2) / (wH + wV + wD1 + wD2), v);
 }
 `;
@@ -150,22 +192,30 @@ float seEdge(${NAMES.map((n) => `float ${n}`).join(", ")}, float gain, float amo
 export const PASS_GLSL = `
 ivec2 size = ivec2(floor(1.0 / uTexel + 0.5));
 ivec2 px = ivec2(gl_FragCoord.xy);
-vec3 own = uPassIndex == 0 ? seLab(c.rgb) : seState(c);
+bool firstDraw = uPassIndex == 0;
+vec3 own = firstDraw ? seLab(c.rgb) : seState(c);
+vec3 held = firstDraw ? own / ${lit(STATE_SCALE)} : seCarried(c);
 vec3 result = own;
 if (px.x >= 2 && px.y >= 2 && px.x < size.x - 2 && px.y < size.y - 2) {
   ${TAPS.map(([dx, dy], k) => `vec3 t${k} = seTap(px + ivec2(${dx}, ${dy}));`).join("\n  ")}
-  float am = amount / 100.0;
-  float am3 = amount / 300.0;
-  float l = seEdge(${args("x")}, ${lit(CHANNEL_GAIN[0])}, am, am3);
-  if (own.x < ${lit(L_LIMIT)}) result.x = abs(l);
+  float pct = clamp(amount, ${lit(RANGES.amount.min)}, ${lit(RANGES.amount.max)});
+  float am = pct / 100.0;
+  float am3 = pct / 300.0;
+  float l = seEdge(${args("x")}, ${lit(CHANNEL_GAIN[0])}, am, am3, steady);
+  // l as it is, where the tool takes its absolute value: unclipped, a deep blue
+  // outside the gamut has an L* below 0, which that would flip at any amount. The estimate blends the
+  // pixel with its neighbours, so it only goes below 0 where they do. Steady fades the change out
+  // over the last 2 L* below the limit rather than cutting it off there.
+  if (own.x < ${lit(L_LIMIT)}) result.x = steady ? seIntp(smoothstep(${lit(L_LIMIT - 2)}, ${lit(L_LIMIT)}, own.x), own.x, l) : l;
   if (!luminanceOnly) {
-    result.y = seEdge(${args("y")}, ${lit(CHANNEL_GAIN[1])}, am, am3);
-    result.z = seEdge(${args("z")}, ${lit(CHANNEL_GAIN[2])}, am, am3);
+    result.y = seEdge(${args("y")}, ${lit(CHANNEL_GAIN[1])}, am, am3, steady);
+    result.z = seEdge(${args("z")}, ${lit(CHANNEL_GAIN[2])}, am, am3, steady);
   }
 }
-vec3 state = result / ${lit(STATE_SCALE)};
+vec3 state = held + (result - own) / ${lit(STATE_SCALE)};
 if (uPassIndex == uPassCount - 1) {
-  c = vec4(state, 0.0);
+  vec3 start = firstDraw ? held : seCarry(seLab(fetchInput(px)) / ${lit(STATE_SCALE)});
+  c = vec4(held - start + (result - own) / ${lit(STATE_SCALE)}, 0.0);
 } else {
   float hi = seHalfRound(state.x);
   c = vec4(hi, state.x - hi, state.y, state.z);
@@ -173,18 +223,10 @@ if (uPassIndex == uPassCount - 1) {
 c = seHalf4(c);
 `;
 
-/** What only the inline needs: the input rounded as the host's store rounded it, which the passes' own stores must not be. */
-export const INLINE_HELPERS = `
-// What the host's store did to the stage's input, in the host's own rounding: the passes read that texture.
-vec3 seStored(vec3 v) {
-  vec2 xy = unpackHalf2x16(packHalf2x16(v.xy));
-  return vec3(xy, unpackHalf2x16(packHalf2x16(vec2(v.z, 0.0))).x);
-}
-`;
-
+/** The passes' change in Lab, added to the pixel's own: a pixel they left alone gets exactly 0 added. */
 export const INLINE_GLSL = `
 if (draws > 0) {
-  vec3 held = seHalf(seLab(seStored(c)) / ${lit(STATE_SCALE)}) * ${lit(STATE_SCALE)};
-  c += seRgb(stageResult * ${lit(STATE_SCALE)}) - seRgb(held);
+  vec3 lab = seLab(c);
+  c += seRgb(lab + stageResult * ${lit(STATE_SCALE)}) - seRgb(lab);
 }
 `;

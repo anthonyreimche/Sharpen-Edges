@@ -24,6 +24,8 @@ export interface EdgeParams {
   passes: number;
   amount: number;
   luminanceOnly: boolean;
+  /** The extension's Steady: each strict test eased in (see glsl.ts). Not RawTherapee's. */
+  steady?: boolean;
 }
 
 const f = Math.fround;
@@ -137,6 +139,43 @@ function selectweight(a: number, b: number, low: number, high: number): number {
   return minVal > f(f(0.05) * maxVal) ? res : high;
 }
 
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = Math.min(Math.max(f(f(x - e0) / f(e1 - e0)), 0), 1);
+  return f(f(t * t) * f(3 - f(2 * t)));
+};
+
+/** Steady's fade of a direction's estimate back to v toward either end of its interval (a, b). */
+function eased(lum: number, v: number, a: number, b: number): number {
+  const u = f(Math.min(abs(sub(v, a)), abs(sub(v, b))) / abs(sub(a, b)));
+  return intp(smoothstep(0, 0.5, u), lum, v);
+}
+
+const STEADY_FLOOR2 = f(1 * 1);
+const STEADY_DIAGONAL_LIFT = f(1);
+
+/** A difference held off 0 by Steady's floor of 1. */
+const soft = (x: number) => sqrt(f(sqr(x) + STEADY_FLOOR2));
+
+/** Steady's weight for one side s of a direction: the strict weight's factors, each held off 0, at half its power. */
+function steadyWeight(v: number, s: number, s2: number, p1: number, p2: number, q1: number, q2: number): number {
+  const quarter = sqrt(sqrt(mul(soft(sub(s, q1)), soft(sub(s, q2)))));
+  return mul(mul(mul(mul(sqrt(soft(sub(s2, s))), soft(sub(s, v))), soft(sub(s, p1))), soft(sub(s, p2))), quarter);
+}
+
+/** Steady's estimate along one direction, a and b its two sides (a2, b2 one further out), p and q the pairs across it. */
+function steadyEstimate(v: number, contrast: number, a: number, a2: number, b: number, b2: number, p1: number, p2: number, q1: number, q2: number): number {
+  const wA = steadyWeight(v, a, a2, p1, p2, q1, q2);
+  const wB = steadyWeight(v, b, b2, p1, p2, q1, q2);
+  return eased(intp(contrast, f(f(f(a * wB) + f(b * wA)) / f(wA + wB)), v), v, a, b);
+}
+
+/** Steady's selectweight: the third of the amount ramps in and out across the same ratios. */
+function easedWeight(a: number, b: number, low: number, high: number): number {
+  const r = f(Math.min(a, b) / Math.max(a, b));
+  const g = f(smoothstep(0, 0.1, r) * f(1 - smoothstep(0.35, 0.55, r)));
+  return f(high - f(f(high - low) * g));
+}
+
 /**
  * ImProcFunctions::MLsharpen, on the Lab image in place. `store`, which
  * RawTherapee has no use for, rounds every value a pass leaves behind, so the
@@ -151,6 +190,7 @@ export function mlSharpen(lab: LabImage, p: EdgeParams, store?: (v: number) => n
   const amountby3 = f(p.amount / 300);
   const L = new Float32Array(width * height);
   const channels = p.luminanceOnly ? 1 : 3;
+  const steady = p.steady === true;
 
   for (let c = 0; c < channels; c++) {
     const channel = c === 0 ? lab.L : c === 1 ? lab.a : lab.b;
@@ -165,6 +205,10 @@ export function mlSharpen(lab: LabImage, p: EdgeParams, store?: (v: number) => n
           let s = f(2 / f(2 + abs(sub(wH, wV))));
           let wD1 = f(EPS2 + mul(abs(sub(L[offset + width + 1], L[offset - width - 1])), s));
           let wD2 = f(EPS2 + mul(abs(sub(L[offset + width - 1], L[offset - width + 1])), s));
+          if (steady) {
+            wD1 = f(wD1 + STEADY_DIAGONAL_LIFT);
+            wD2 = f(wD2 + STEADY_DIAGONAL_LIFT);
+          }
           s = wD1;
           wD1 = f(wD1 / wD2);
           wD2 = f(wD2 / s);
@@ -177,7 +221,9 @@ export function mlSharpen(lab: LabImage, p: EdgeParams, store?: (v: number) => n
 
           const contrast = Math.min(mul(sqrt(f(sqr(sub(L[offset + 1], L[offset - 1])) + sqr(sub(L[offset + width], L[offset - width])))), CHMAX[c]), 1);
 
-          if (inintervalLoRo(v, L[offset - 1], L[offset + 1])) {
+          if (steady && inintervalLoRo(v, L[offset - 1], L[offset + 1])) {
+            lumH = steadyEstimate(v, contrast, L[offset - 1], L[offset - 2], L[offset + 1], L[offset + 2], L[offset - width], L[offset + width], L[offset - width2], L[offset + width2]);
+          } else if (inintervalLoRo(v, L[offset - 1], L[offset + 1])) {
             let f1 = abs(sub(L[offset - 2], L[offset - 1]));
             let f2 = sub(L[offset - 1], v);
             let f3 = mul(sub(L[offset - 1], L[offset - width]), sub(L[offset - 1], L[offset + width]));
@@ -196,7 +242,9 @@ export function mlSharpen(lab: LabImage, p: EdgeParams, store?: (v: number) => n
             }
           }
 
-          if (inintervalLoRo(v, L[offset - width], L[offset + width])) {
+          if (steady && inintervalLoRo(v, L[offset - width], L[offset + width])) {
+            lumV = steadyEstimate(v, contrast, L[offset - width], L[offset - width2], L[offset + width], L[offset + width2], L[offset - 1], L[offset + 1], L[offset - 2], L[offset + 2]);
+          } else if (inintervalLoRo(v, L[offset - width], L[offset + width])) {
             let f1 = abs(sub(L[offset - width2], L[offset - width]));
             let f2 = sub(L[offset - width], v);
             let f3 = mul(sub(L[offset - width], L[offset - 1]), sub(L[offset - width], L[offset + 1]));
@@ -215,7 +263,9 @@ export function mlSharpen(lab: LabImage, p: EdgeParams, store?: (v: number) => n
             }
           }
 
-          if (inintervalLoRo(v, L[offset - 1 - width], L[offset + 1 + width])) {
+          if (steady && inintervalLoRo(v, L[offset - 1 - width], L[offset + 1 + width])) {
+            lumD1 = steadyEstimate(v, contrast, L[offset - 1 - width], L[offset - 2 - width2], L[offset + 1 + width], L[offset + 2 + width2], L[offset - width + 1], L[offset + width - 1], L[offset - width2 + 2], L[offset + width2 - 2]);
+          } else if (inintervalLoRo(v, L[offset - 1 - width], L[offset + 1 + width])) {
             let f1 = abs(sub(L[offset - 2 - width2], L[offset - 1 - width]));
             let f2 = sub(L[offset - 1 - width], v);
             let f3 = mul(sub(L[offset - 1 - width], L[offset - width + 1]), sub(L[offset - 1 - width], L[offset + width - 1]));
@@ -234,7 +284,9 @@ export function mlSharpen(lab: LabImage, p: EdgeParams, store?: (v: number) => n
             }
           }
 
-          if (inintervalLoRo(v, L[offset + 1 - width], L[offset - 1 + width])) {
+          if (steady && inintervalLoRo(v, L[offset + 1 - width], L[offset - 1 + width])) {
+            lumD2 = steadyEstimate(v, contrast, L[offset - 1 + width], L[offset - 2 + width2], L[offset + 1 - width], L[offset + 2 - width2], L[offset - width - 1], L[offset + width + 1], L[offset - width2 - 2], L[offset + width2 + 2]);
+          } else if (inintervalLoRo(v, L[offset + 1 - width], L[offset - 1 + width])) {
             let f1 = abs(sub(L[offset - 2 + width2], L[offset - 1 + width]));
             let f2 = sub(L[offset - 1 + width], v);
             let f3 = mul(sub(L[offset - 1 + width], L[offset - width - 1]), sub(L[offset - 1 + width], L[offset + width + 1]));
@@ -253,11 +305,11 @@ export function mlSharpen(lab: LabImage, p: EdgeParams, store?: (v: number) => n
             }
           }
 
-          const weight = selectweight(wH, wV, amountby3, amount);
+          const weight = steady ? easedWeight(wH, wV, amountby3, amount) : selectweight(wH, wV, amountby3, amount);
           const mixed = f(f(f(f(mul(lumH, wH) + mul(lumV, wV)) + mul(lumD1, wD1)) + mul(lumD2, wD2)) / f(f(f(wH + wV) + wD1) + wD2));
           const out = intp(weight, mixed, v);
           if (c === 0) {
-            if (v < 92) channel[j * width + i] = abs(mul(C32768, out));
+            if (v < 92) channel[j * width + i] = abs(mul(C32768, steady ? intp(smoothstep(90, 92, v), v, out) : out));
           } else {
             channel[j * width + i] = mul(C32768, out);
           }

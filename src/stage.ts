@@ -4,13 +4,13 @@
 // in linear Rec.709, which is the "sRGB" working matrix its Lab is defined on,
 // unclipped.
 
-import { INLINE_GLSL, INLINE_HELPERS, PASS_GLSL, PASS_HELPERS, SHARED_HELPERS } from "./glsl";
+import { INLINE_GLSL, PASS_GLSL, PASS_HELPERS, SHARED_HELPERS } from "./glsl";
 import { DEFAULT_PARAMS, MAX_DRAWS, RANGES, type Params } from "./model";
 import { DRAWS_KEY, STAGE_ID } from "./params";
 import type { ProcessingStageContribution, UniformDeclaration } from "./safelight";
 
 /** What the pass reads: changing one reruns it. */
-export const PASS_KEYS = ["amount", "luminanceOnly"] as const;
+export const PASS_KEYS = ["amount", "luminanceOnly", "steady"] as const;
 /** What no shader reads: the draw count derives from it. */
 export const INLINE_KEYS = ["passes"] as const;
 
@@ -18,6 +18,7 @@ const uniforms: Record<keyof Params, UniformDeclaration> = {
   passes: { key: "passes", glslType: "int", default: DEFAULT_PARAMS.passes, range: { ...RANGES.passes, step: 1 }, label: "Iterations" },
   amount: { key: "amount", glslType: "float", default: DEFAULT_PARAMS.amount, range: { ...RANGES.amount, step: 1 }, label: "Amount" },
   luminanceOnly: { key: "luminanceOnly", glslType: "bool", default: DEFAULT_PARAMS.luminanceOnly, label: "Luminance only" },
+  steady: { key: "steady", glslType: "bool", default: DEFAULT_PARAMS.steady, label: "Steady" },
 };
 
 const DRAWS: UniformDeclaration = { key: DRAWS_KEY, glslType: "int", default: 0 };
@@ -31,7 +32,7 @@ export function edgesStage(): ProcessingStageContribution {
     reads: "current",
     space: { encoding: "linear", primaries: "rec709" },
     glsl: INLINE_GLSL,
-    helpers: SHARED_HELPERS + INLINE_HELPERS,
+    helpers: SHARED_HELPERS,
     // Presets and paste only see the stage's inline uniforms, so every edit key is declared here as well as on the pass.
     uniforms: [...INLINE_KEYS.map((key) => uniforms[key]), ...PASS_KEYS.map((key) => uniforms[key]), DRAWS],
     passes: [

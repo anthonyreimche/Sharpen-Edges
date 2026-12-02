@@ -1,7 +1,7 @@
 {
   "name": "safelight-sharpen-edges",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Sharpen Edges extension for Safelight: multi-pass edge sharpening in Lab.",
   "type": "module",
   "scripts": {

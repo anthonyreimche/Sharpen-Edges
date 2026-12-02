@@ -8,15 +8,17 @@
 //    to rawtherapee-cli: the Lab conversion, the 17-texel stencil, the four
 //    directions and the weights, for one, two and four draws;
 //  • a pixel the passes leave alone (the two outer rows and columns, L* 92 and
-//    up) comes out as it went in;
+//    up) comes out as it went in, and so does one whose input the passes saw
+//    differently (a vignette measured before a geometry warp);
 //  • luminance only leaves the colour alone;
+//  • a deep blue outside the gamut, L* below 0, moves with the amount;
 //  • what a draw costs on a 4096-pixel frame.
 
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PARAMS, type Params } from "@se/model";
 import { bagPatch, resetPatch } from "@se/params";
 import { edgesStage } from "@se/stage";
-import { labToRgb, mlSharpen, rgbToLab, sharpenEdges, type EdgeParams, type RgbImage } from "@se-test/reference/rtref";
+import { labToRgb, mlSharpen, rgbToLab, sharpenEdges, type EdgeParams, type LabImage, type RgbImage } from "@se-test/reference/rtref";
 import { CURRENT_PROCESS_VERSION } from "@/catalog/process-version";
 import type { ProcessingStageContribution } from "@/extensions/types";
 import { OPEN_PROBE, builtinStages, floatImage, identityParams, withRenderer } from "@/rendering/webgl/webgl.test-support";
@@ -71,6 +73,9 @@ const CASES: [string, Partial<Params>][] = [
   ["strength 100", { amount: 100 }],
   ["luminance only", { amount: 50, luminanceOnly: true }],
   ["3 passes, strength 17", { amount: 17, passes: 3 }],
+  // Steady is the extension's own, not RawTherapee's: these hold the shader to the transcription's Steady.
+  ["steady", { amount: 50, steady: true }],
+  ["steady, 4 passes, strength 100", { amount: 100, passes: 4, steady: true }],
 ];
 
 type Frames = Record<string, Float32Array>;
@@ -147,27 +152,31 @@ function half(v: number, rounding: Rounding = "nearest"): number {
 
 const LAB_SCALE = 327.68 * 100;
 
-const roundLab = (lab: ReturnType<typeof rgbToLab>) => {
-  for (const channel of [lab.L, lab.a, lab.b]) for (let k = 0; k < channel.length; k++) channel[k] = Math.fround(half(channel[k] / LAB_SCALE) * LAB_SCALE);
-};
+/** The change from `from` to `to`, in RawTherapee's Lab units, as the last draw rounds it: to the nearest half float of L*, a* or b* / 100. */
+const change = (to: number, from: number) => Math.fround(half(Math.fround(to - from) / LAB_SCALE) * LAB_SCALE);
 
 /**
  * What the stage computes, with the transcription's arithmetic: the passes read
  * the input as the half-float texture the host stored (rounded as this GPU
- * rounds a store), carry their state at float precision, round it to the
- * nearest half float on the last draw, and the inline adds the change to the
- * exact pixel, measured from the input as stored (see glsl.ts).
+ * rounds a store) and carry their state at float precision, the last draw
+ * rounds the change since that input to the nearest half float, and the inline
+ * adds the change to the exact pixel's own Lab (see glsl.ts).
  */
 function halfModel(exact: RgbImage, p: EdgeParams): RgbImage {
   const stored = { ...exact, data: Float32Array.from(exact.data, (v) => half(v, ROUNDING)) };
+  const start = rgbToLab(stored);
   const lab = rgbToLab(stored);
   mlSharpen(lab, p);
-  roundLab(lab);
-  const finalRgb = labToRgb(lab).data;
-  const held = rgbToLab(stored);
-  roundLab(held);
-  const heldRgb = labToRgb(held).data;
-  return { ...exact, data: Float32Array.from(exact.data, (v, i) => v + finalRgb[i] - heldRgb[i]) };
+  const live = rgbToLab(exact);
+  const moved: LabImage = {
+    ...live,
+    L: live.L.map((v, k) => v + change(lab.L[k], start.L[k])),
+    a: live.a.map((v, k) => v + change(lab.a[k], start.a[k])),
+    b: live.b.map((v, k) => v + change(lab.b[k], start.b[k])),
+  };
+  const movedRgb = labToRgb(moved).data;
+  const liveRgb = labToRgb(live).data;
+  return { ...exact, data: Float32Array.from(exact.data, (v, i) => v + movedRgb[i] - liveRgb[i]) };
 }
 
 const quantile = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
@@ -235,8 +244,8 @@ describe.each<[string, number]>([
   });
 
   // The passes never touch the two outer rows and columns, and L stays above
-  // L* 92; the inline adds only what the passes changed, so those pixels come
-  // out as they went in, to the half-float input the passes read.
+  // L* 92; the last draw writes a change of exactly 0 there, so those pixels
+  // come out as they went in.
   it("leaves the outer rows and columns, and the pixels of L* 92 and up, as they were", () => {
     for (const [name] of CASES) {
       const got = linear(frames[name], W, H).data;
@@ -293,6 +302,90 @@ describe.each<[string, number]>([
     let apart = 0;
     for (let i = 0; i < two.length; i++) apart = Math.max(apart, Math.abs(two[i] - four[i]));
     expect(apart).toBeGreaterThan(0.005);
+  });
+});
+
+// A lens profile's vignetting is measured at the sensor point, before the
+// distortion warp moves the point the pixel is read from; the host draws the
+// stage's input without the warp, so there each texel gets the vignetting of
+// its own point. The passes' input and the pixel the inline gets then differ
+// most in the corners, and only the change the passes made may reach the output.
+describe("under a vignette measured before a geometry warp", () => {
+  const warp: ProcessingStageContribution = {
+    id: "se-test.warp",
+    name: "Warp",
+    phase: "geometry",
+    uniforms: [],
+    glsl: "srcUv = 0.5 + (srcUv - 0.5) * 0.85;",
+  };
+  const vignette: ProcessingStageContribution = {
+    id: "se-test.vignette",
+    name: "Vignette",
+    phase: "scene-linear",
+    uniforms: [],
+    glsl: "lin *= 1.0 + 1.5 * dot(sensorUv - 0.5, sensorUv - 0.5);",
+  };
+  const image = scene(W, H, 0.05);
+  const frames = render(
+    image,
+    { off: resetPatch(), faint: bagPatch(full({ amount: 1 })), on: bagPatch(full({ amount: 50 })) },
+    [warp, vignette, edgesStage()],
+  );
+
+  it("changes next to nothing at an amount of 1", () => {
+    let worst = 0;
+    for (let i = 0; i < frames.off.length; i++) worst = Math.max(worst, Math.abs(frames.faint[i] - frames.off[i]));
+    console.log(`warped vignette, amount 1: moved ${worst.toExponential(2)} at most, display-encoded`);
+    expect(worst).toBeLessThan(0.01);
+  });
+
+  it("still sharpens at an amount of 50", () => {
+    let worst = 0;
+    for (let i = 0; i < frames.off.length; i++) worst = Math.max(worst, Math.abs(frames.on[i] - frames.off[i]));
+    expect(worst).toBeGreaterThan(0.02);
+  });
+});
+
+// A deep blue outside the gamut, red below 0 in the unclipped linear Rec.709
+// the stage reads, has an L* below 0. The amount scales the change there as it
+// does anywhere else: at 1 it is about a hundredth of what 100 does. A small
+// L* step moves such a blue's blue channel several times as far as a grey's.
+describe("on a deep blue outside the gamut", () => {
+  const image = floatImage(W, H, (x, y) => {
+    const inside = smooth(3, -3, Math.hypot(x - 0.5 * W, y - 0.5 * H) - 0.3 * H);
+    const texture = 1 + 0.1 * (hash(x, y) - 0.5);
+    const rgb = [0.01 + inside * -0.13, 0.02 + inside * -0.014, 0.08 + inside * 0.12];
+    return rgb.map((c) => encode(c * texture)) as [number, number, number];
+  });
+  const frames = render(image, { off: resetPatch(), faint: bagPatch(full({ amount: 1 })), on: bagPatch(full({ amount: 100 })) });
+
+  it("has pixels with an L* below 0 to sharpen", () => {
+    const lab = rgbToLab(linear(frames.off, W, H));
+    const below = lab.L.filter((v) => v / 327.68 < -2).length;
+    expect(below).toBeGreaterThan(0.1 * W * H);
+  });
+
+  // Compared as the screen shows them, clipped to 0 to 1: unclipped, the
+  // encoding's linear toe scales a red below 0 by 12.92.
+  const shown = (v: number) => Math.min(Math.max(v, 0), 1);
+
+  it("changes next to nothing on screen at an amount of 1", () => {
+    let worst = 0;
+    for (let i = 0; i < frames.off.length; i++) worst = Math.max(worst, Math.abs(shown(frames.faint[i]) - shown(frames.off[i])));
+    console.log(`deep blue, amount 1: moved ${worst.toExponential(2)} at most, display-encoded and clipped`);
+    expect(worst).toBeLessThan(0.02);
+  });
+
+  it("moves no pixel at an amount of 1 by more than a fiftieth of what an amount of 100 does", () => {
+    let faint = 0;
+    let on = 0;
+    for (let i = 0; i < frames.off.length; i++) {
+      faint = Math.max(faint, Math.abs(frames.faint[i] - frames.off[i]));
+      on = Math.max(on, Math.abs(frames.on[i] - frames.off[i]));
+    }
+    console.log(`deep blue: amount 1 moved ${faint.toExponential(2)}, amount 100 ${on.toExponential(2)} at most, display-encoded`);
+    expect(on).toBeGreaterThan(0);
+    expect(faint).toBeLessThan(0.02 * on);
   });
 });
 

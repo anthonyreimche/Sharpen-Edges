@@ -183,3 +183,132 @@ describe("MLsharpen", () => {
     expect(twice.L).toEqual(stepwise.L);
   });
 });
+
+// The strict tests switch a direction's pull on and off outright, so at a high
+// amount over several passes a change elsewhere in the edit far smaller than a
+// level can flip a noisy pixel by a tenth of the range. Steady eases each test
+// in instead: the pull fades out toward the ends of the pixel's interval, the
+// diagonal-damping weight and the L* 92 limit ramp in, and a side's weight is
+// built from differences held off 0, so it never drops to 0 and swings the
+// estimate to the far side.
+describe("Steady", () => {
+  const W = 96;
+  const H = 96;
+  const hash = (x: number, y: number, seed: number) => {
+    const s = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const scene = (nudge: number) => {
+    const lab = rgbToLab({ width: W, height: H, data: new Float32Array(3 * W * H) });
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const k = y * W + x;
+        const L = (x < W / 2 ? 30 : 65) + 15 * Math.sin(y / 9) + 12 * (hash(x, y, 1) - 0.5) + nudge * (2 * hash(x, y, 2) - 1);
+        lab.L[k] = Math.fround(L * 327.68);
+      }
+    }
+    return lab;
+  };
+  const hard: EdgeParams = { passes: 4, amount: 100, luminanceOnly: true };
+  const flicker = (steady: boolean) => {
+    const before = scene(0);
+    const after = scene(0.02);
+    mlSharpen(before, { ...hard, steady });
+    mlSharpen(after, { ...hard, steady });
+    let over = 0;
+    let worst = 0;
+    for (let k = 0; k < before.L.length; k++) {
+      const d = Math.abs(after.L[k] - before.L[k]) / 327.68;
+      worst = Math.max(worst, d);
+      if (d > 4) over++;
+    }
+    return { over, worst };
+  };
+  const sharpened = (steady: boolean) => {
+    const lab = scene(0);
+    const was = Float32Array.from(lab.L);
+    mlSharpen(lab, { ...hard, steady });
+    let sum = 0;
+    for (let k = 0; k < was.length; k++) sum += Math.abs(lab.L[k] - was[k]) / 327.68;
+    return sum / was.length;
+  };
+
+  it("is what the strict tests are not: a nudge of 0.02 L* flips pixels by more than 4 L* there", () => {
+    expect(flicker(false).over).toBeGreaterThan(5);
+  });
+
+  it("moves no pixel by more than 4 L* for that nudge", () => {
+    const { over, worst } = flicker(true);
+    expect(over).toBe(0);
+    expect(worst).toBeLessThan(4);
+  });
+
+  // A noisy, saturated blue (water in the light) and a global 1% contrast step,
+  // as one step of an earlier slider makes. The step itself moves a value by
+  // at most 0.6; what the sharpening adds to that is the flicker. Easing the
+  // tests alone still leaves the weights steep: a side's weight goes to 0
+  // wherever two of its neighbours happen to match, the diagonal weights are a
+  // ratio of two near-zero differences on flat diagonals, and the third of the
+  // amount ramped over a few hundredths of the axis ratio.
+  describe("under a small change elsewhere in the edit", () => {
+    const blue = (gain: number) => {
+      const lab = rgbToLab({ width: W, height: H, data: new Float32Array(3 * W * H) });
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const k = y * W + x;
+          const L = 45 + 10 * Math.sin(y / 9) + 16 * (hash(x, y, 1) - 0.5);
+          lab.L[k] = Math.fround((50 + (L - 50) * gain) * 327.68);
+          lab.a[k] = Math.fround((20 + 20 * (hash(x, y, 2) - 0.5)) * gain * 327.68);
+          lab.b[k] = Math.fround((-60 + 20 * (hash(x, y, 3) - 0.5)) * gain * 327.68);
+        }
+      }
+      return lab;
+    };
+    const overshoot = (steady: boolean) => {
+      const before = blue(1);
+      const after = blue(1.01);
+      const step = { L: after.L.map((v, k) => v - before.L[k]), a: after.a.map((v, k) => v - before.a[k]), b: after.b.map((v, k) => v - before.b[k]) };
+      mlSharpen(before, { ...hard, luminanceOnly: false, steady });
+      mlSharpen(after, { ...hard, luminanceOnly: false, steady });
+      let worst = 0;
+      for (const ch of ["L", "a", "b"] as const) {
+        for (let k = 0; k < W * H; k++) worst = Math.max(worst, Math.abs(after[ch][k] - before[ch][k] - step[ch][k]) / 327.68);
+      }
+      return worst;
+    };
+
+    it("flips pixels by several units with the strict tests", () => {
+      expect(overshoot(false)).toBeGreaterThan(3);
+    });
+
+    it("moves no pixel's L*, a* or b* by more than half a unit beyond the step with Steady", () => {
+      expect(overshoot(true)).toBeLessThan(0.5);
+    });
+  });
+
+  it("still sharpens: at least half as much as the strict tests at the same amount", () => {
+    expect(sharpened(true)).toBeGreaterThan(0.5 * sharpened(false));
+  });
+
+  it("is the strict result exactly while off", () => {
+    const strict = scene(0);
+    const off = scene(0);
+    mlSharpen(strict, hard);
+    mlSharpen(off, { ...hard, steady: false });
+    expect(off.L).toEqual(strict.L);
+  });
+
+  it("still leaves a pixel of L* 92 or more, and the outer rows and columns, alone", () => {
+    const lab = scene(0);
+    for (let k = 0; k < lab.L.length; k++) if (k % 7 === 0) lab.L[k] = Math.fround(95 * 327.68);
+    const was = Float32Array.from(lab.L);
+    mlSharpen(lab, { ...hard, steady: true });
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const k = y * W + x;
+        const inner = x >= 2 && x < W - 2 && y >= 2 && y < H - 2;
+        if (!inner || was[k] / 327.68 >= 92) expect(lab.L[k]).toBe(was[k]);
+      }
+    }
+  });
+});

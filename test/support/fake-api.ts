@@ -7,7 +7,8 @@
 // uniforms, as Safelight's do. Core's Slider is a stub that keeps the props it
 // was last drawn with, so a test can drive a drag and its release; the
 // Toggle is a plain checkbox. The develop store holds the bag and the masks, for
-// the extension's re-derive subscription. `getParams` reads the bag as it is now, as
+// the extension's re-derive subscription; an undefined value in a patch deletes
+// the key, as the host's does. `getParams` reads the bag as it is now, as
 // the host's does, which a drag faster than React's renders relies on.
 
 import * as React from "react";
@@ -17,6 +18,7 @@ import type {
   ParamScope,
   ProcessingStageContribution,
   SafelightAPI,
+  SettingsContribution,
   SliderProps,
   StackProps,
   ToggleProps,
@@ -26,8 +28,9 @@ import { EXT_ID as EXTENSION_ID } from "../../src/params";
 /** The members of SafelightAPI this fake implements, typed against the real thing. */
 type FakeMembers = Pick<
   SafelightAPI,
-  "version" | "extensionId" | "react" | "registerPanel" | "registerProcessingStage" | "unregisterProcessingStage"
+  "version" | "extensionId" | "react" | "registerPanel" | "registerProcessingStage" | "unregisterProcessingStage" | "registerSettings"
 > & {
+  settings: Pick<SafelightAPI["settings"], "get" | "onChange">;
   components: Pick<SafelightAPI["components"], "Slider">;
   develop: Pick<SafelightAPI["develop"], "useParamScope">;
   ui: Pick<SafelightAPI["ui"], "Stack" | "Toggle">;
@@ -61,10 +64,22 @@ export interface Rig {
   setMasks(masks: { id: string; bag?: Record<string, unknown> }[]): void;
   /** A mask's bag. */
   maskBag(id: string): Readonly<Record<string, unknown>> | undefined;
+  /** The Preferences sections the extension registered. */
+  settingsSections: SettingsContribution[];
+  /** Changes one of the extension's preferences, as Preferences would, and tells the listeners. */
+  setSetting(key: string, value: unknown): void;
 }
 
-export function fakeApi(initial: Record<string, unknown> = {}): Rig {
+/**
+ * `maskId`: the scope the panel is drawn in, null for the photo's own (the
+ * dock). `settings`: the extension's stored preferences, by key.
+ */
+export function fakeApi(
+  initial: Record<string, unknown> = {},
+  { maskId = null, settings = {} }: { maskId?: string | null; settings?: Record<string, unknown> } = {},
+): Rig {
   const panels: PanelContribution[] = [];
+  const settingsSections: SettingsContribution[] = [];
   const stages: ProcessingStageContribution[] = [];
   const commits: string[] = [];
   const defaults = new Map<string, unknown>();
@@ -79,18 +94,26 @@ export function fakeApi(initial: Record<string, unknown> = {}): Rig {
       }),
     updateMaskBag: (id, patch) =>
       set((s) => ({
-        params: { masks: s.params.masks.map((m) => (m.id === id ? { ...m, bag: { ...m.bag, ...patch } } : m)) },
+        params: {
+          masks: s.params.masks.map((m) => {
+            if (m.id !== id) return m;
+            const bag = { ...m.bag, ...patch };
+            for (const [key, value] of Object.entries(patch)) if (value === undefined) delete bag[key];
+            return { ...m, bag };
+          }),
+        },
       })),
     commitEdit: async (label) => void commits.push(label),
   }));
   const sliderProps = new Map<number, SliderProps>();
   const unregistered: string[] = [];
+  const settingsListeners = new Set<(key: string, value: unknown) => void>();
   let nextSlider = 0;
 
   function useParamScope(): ParamScope {
     const params = develop((s) => s.paramBag);
     return {
-      maskId: null,
+      maskId,
       getParam: (key) => (key in params ? params[key] : defaults.get(key)),
       getParams: () => develop.getState().paramBag,
       setParams: (patch) => develop.getState().setDynParams(patch),
@@ -114,6 +137,14 @@ export function fakeApi(initial: Record<string, unknown> = {}): Rig {
       for (const u of c.uniforms) defaults.set(`${c.id}.${u.key}`, u.default);
     },
     unregisterProcessingStage: (id) => void unregistered.push(id),
+    registerSettings: (c) => void settingsSections.push(c),
+    settings: {
+      get: <T>(key: string, fallback: T): T => (key in settings ? (settings[key] as T) : fallback),
+      onChange: (cb) => {
+        settingsListeners.add(cb);
+        return () => void settingsListeners.delete(cb);
+      },
+    },
     components: { Slider },
     develop: { useParamScope },
     ui: ui as unknown as FakeMembers["ui"],
@@ -130,6 +161,11 @@ export function fakeApi(initial: Record<string, unknown> = {}): Rig {
     replace: (params) => develop.setState({ paramBag: { ...params } }),
     setMasks: (masks) => develop.setState({ params: { masks } }),
     maskBag: (id) => develop.getState().params.masks.find((m) => m.id === id)?.bag,
+    settingsSections,
+    setSetting: (key, value) => {
+      settings[key] = value;
+      for (const cb of settingsListeners) cb(key, value);
+    },
     sliders: (root) =>
       [...root.querySelectorAll("[data-slider]")].map((el) => {
         const props = sliderProps.get(Number(el.getAttribute("data-slider")));
@@ -142,7 +178,7 @@ export function fakeApi(initial: Record<string, unknown> = {}): Rig {
 const e = React.createElement;
 
 const ui = {
-  Stack: (props: StackProps) => e("div", null, props.children),
+  Stack: (props: StackProps) => e("div", { "data-gap": props.gap, style: props.style }, props.children),
   Toggle: (props: ToggleProps) =>
     e(
       "label",

@@ -18,9 +18,11 @@ export interface Params {
   amount: number;
   /** Sharpen L only; otherwise L, a and b. */
   luminanceOnly: boolean;
+  /** Ease the tool's strict tests in rather than switching them, and hold its weights off 0 (glsl.ts). Off is the tool as it is. */
+  steady: boolean;
 }
 
-export const DEFAULT_PARAMS: Readonly<Params> = { passes: 2, amount: 0, luminanceOnly: false };
+export const DEFAULT_PARAMS: Readonly<Params> = { passes: 2, amount: 0, luminanceOnly: false, steady: false };
 
 export interface Range {
   min: number;
@@ -43,6 +45,16 @@ export const CHANNEL_GAIN: readonly [number, number, number] = [1 / 8, 1 / 3, 1 
 export const L_LIMIT = 92;
 /** Keeps a weight off zero. */
 export const EPS2 = 0.001;
+/**
+ * Steady's floor under every difference a side's weight is built from, in L*,
+ * a* or b*: a unit, about a photo's noise, so two neighbours that happen to match
+ * don't take the weight to 0 and swing the estimate to the far side.
+ */
+export const STEADY_FLOOR = 1;
+/** What Steady adds to both diagonal differences before their ratio, so two flat diagonals don't swing it. */
+export const STEADY_DIAGONAL_LIFT = 1;
+/** Steady's ramps of the third of the amount over the axis ratio: in across the first pair, out across the second (the strict test switches at 0.05 and 0.45). */
+export const STEADY_THIRD_RAMPS: readonly [number, number, number, number] = [0, 0.1, 0.35, 0.55];
 /** The Lab scale RawTherapee works in is 327.68 per L* unit; a draw stores L*, a*, b* over this. */
 export const STATE_SCALE = 100;
 

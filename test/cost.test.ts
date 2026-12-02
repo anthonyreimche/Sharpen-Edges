@@ -36,16 +36,16 @@ describe("what ANGLE's D3D11 back end makes inexact", () => {
     expect(source).not.toMatch(/packHalf2x16|unpackHalf2x16/);
   });
 
-  it("measures the inline's change from the input as the host stored it, and rounds the state as the passes did", () => {
-    expect(inline).toMatch(/seHalf\(seLab\(seStored\(c\)\)/);
-    expect(inline).toContain("packHalf2x16");
+  it("leaves packHalf2x16 out of the inline too: it applies the passes' change, not a rounded copy of its input", () => {
+    expect(inline).not.toMatch(/packHalf2x16|unpackHalf2x16/);
   });
 });
 
 describe("the read budget", () => {
-  it("fetches the 17 texels of the stencil, once each, in the pass and nowhere else", () => {
-    expect(MAX_TAPS_PER_DRAW).toBe(17);
+  it("fetches the 17 texels of the stencil, once each, in the pass and nowhere else, and the pixel's input once", () => {
+    expect(MAX_TAPS_PER_DRAW).toBe(TAPS.length + 1);
     expect(PASS_GLSL.match(/\bseTap\(/g)).toHaveLength(TAPS.length);
+    expect(PASS_GLSL.match(/\bfetchInput\(/g)).toHaveLength(1);
     expect(PASS_HELPERS.match(/\bfetchPrev4\(/g)).toHaveLength(1);
     expect(TAPS.length).toBeLessThanOrEqual(100);
   });
