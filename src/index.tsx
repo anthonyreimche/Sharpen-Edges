@@ -20,7 +20,7 @@ let unsubscribe: (() => void) | null = null;
 function reset(): void {
   const dev = api.stores.useDevelopStore.getState();
   dev.setDynParams(resetPatch(api.settings.get(STEADY_PREFERENCE, DEFAULT_PARAMS.steady)));
-  void dev.commitEdit("Sharpen Edges reset");
+  void dev.commitEdit("Sharpen Edges reset", { detail: "All settings" });
 }
 
 export function activate(host: SafelightAPI): void {

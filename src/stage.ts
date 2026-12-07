@@ -5,8 +5,8 @@
 // unclipped.
 
 import { INLINE_GLSL, PASS_GLSL, PASS_HELPERS, SHARED_HELPERS } from "./glsl";
-import { DEFAULT_PARAMS, MAX_DRAWS, RANGES, type Params } from "./model";
-import { DRAWS_KEY, STAGE_ID } from "./params";
+import { DEFAULT_PARAMS, MAX_DRAWS, RANGES, drawCount, type Params } from "./model";
+import { DRAWS_KEY, STAGE_ID, readParams } from "./params";
 import type { ProcessingStageContribution, UniformDeclaration } from "./safelight";
 
 /** What the pass reads: changing one reruns it. */
@@ -21,7 +21,7 @@ const uniforms: Record<keyof Params, UniformDeclaration> = {
   steady: { key: "steady", glslType: "bool", default: DEFAULT_PARAMS.steady, label: "Steady" },
 };
 
-const DRAWS: UniformDeclaration = { key: DRAWS_KEY, glslType: "int", default: 0 };
+const DRAWS: UniformDeclaration = { key: DRAWS_KEY, glslType: "int", default: 0, computed: true };
 
 export function edgesStage(): ProcessingStageContribution {
   return {
@@ -44,6 +44,7 @@ export function edgesStage(): ProcessingStageContribution {
         uniforms: PASS_KEYS.map((key) => uniforms[key]),
       },
     ],
+    computeUniforms: ({ paramBag }) => ({ [DRAWS_KEY]: drawCount(readParams(paramBag)) }),
     dormantWhen: { amount: 0 },
     mask: { maskable: true },
   };

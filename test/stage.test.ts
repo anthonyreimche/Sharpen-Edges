@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { INLINE_GLSL, MAX_TAPS_PER_DRAW, PASS_GLSL, PASS_HELPERS, SHARED_HELPERS, glslLiteral } from "../src/glsl";
 import { MAX_DRAWS, TAPS } from "../src/model";
-import { EDIT_KEYS } from "../src/params";
+import { EDIT_KEYS, qualified } from "../src/params";
 import { INLINE_KEYS, PASS_KEYS, edgesStage } from "../src/stage";
 
 const stage = edgesStage();
@@ -254,5 +254,22 @@ describe("the manifest", () => {
   it("asks for Safelight 3.2.3, the first core whose passes can fetch the stage's input on any draw", () => {
     expect(PASS_GLSL).toMatch(/\bfetchInput\(/);
     expect(atLeast(manifest.minAppVersion, "3.2.3")).toBe(true);
+  });
+});
+
+describe("what History counts", () => {
+  it("flags the draw count as computed, so a commit of one edit key stays one change", () => {
+    const draws = stage.uniforms?.find((u) => u.key === "draws");
+    expect(draws?.computed).toBe(true);
+    for (const key of EDIT_KEYS) expect(stage.uniforms?.find((u) => u.key === key)?.computed).toBeUndefined();
+  });
+});
+
+describe("computed values for a photo never opened in Develop", () => {
+  it("works the draw count out from the edit keys alone", async () => {
+    const paramBag = { [qualified("passes")]: 3, [qualified("amount")]: 40 };
+    const input = { photo: {} as never, paramBag, sourceSize: { width: 1, height: 1 }, readSourceSample: async () => null };
+    expect(await edgesStage().computeUniforms?.(input)).toEqual({ draws: 3 });
+    expect(await edgesStage().computeUniforms?.({ ...input, paramBag: { ...paramBag, [qualified("amount")]: 0 } })).toEqual({ draws: 0 });
   });
 });

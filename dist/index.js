@@ -386,7 +386,8 @@ if (draws > 0) {
 }, L = {
 	key: d,
 	glslType: "int",
-	default: 0
+	default: 0,
+	computed: !0
 };
 function R() {
 	return {
@@ -416,6 +417,7 @@ function R() {
 			},
 			uniforms: P.map((e) => I[e])
 		}],
+		computeUniforms: ({ paramBag: e }) => ({ [d]: r(m(e)) }),
 		dormantWhen: { amount: 0 },
 		mask: { maskable: !0 }
 	};
@@ -425,7 +427,7 @@ function R() {
 var z = `${c}.panel`, B = null;
 function V() {
 	let t = S.stores.useDevelopStore.getState();
-	t.setDynParams(_(S.settings.get(y, e.steady))), t.commitEdit("Sharpen Edges reset");
+	t.setDynParams(_(S.settings.get(y, e.steady))), t.commitEdit("Sharpen Edges reset", { detail: "All settings" });
 }
 function H(t) {
 	C(t), t.registerProcessingStage(R()), t.registerSettings({
