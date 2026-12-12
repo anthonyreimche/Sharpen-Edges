@@ -1,0 +1,10 @@
+{
+  "Sharpen Edges": "Kantenschärfen",
+  "Start new sharpening with Steady on": "Neue Schärfung mit „Stabil“ beginnen",
+  "Steady eases each edge test in, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less; it sharpens a little less at the same amount. Photos already sharpened keep their own setting.": "„Stabil“ blendet jede Kantenprüfung weich ein, sodass eine kleine Änderung an anderer Stelle der Bearbeitung weit weniger einzelne verrauschte Pixel umschlagen lässt, und weniger stark; bei gleicher Stärke wird etwas weniger geschärft. Bereits geschärfte Fotos behalten ihre eigene Einstellung.",
+  "Iterations": "Iterationen",
+  "Amount": "Stärke",
+  "Luminance only": "Nur Luminanz",
+  "Steady": "Stabil",
+  "Eases each edge test in instead of switching it, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less. Sharpens a little less at the same amount.": "Blendet jede Kantenprüfung weich ein, statt sie umzuschalten, sodass eine kleine Änderung an anderer Stelle der Bearbeitung weit weniger einzelne verrauschte Pixel umschlagen lässt, und weniger stark. Schärft bei gleicher Stärke etwas weniger."
+}

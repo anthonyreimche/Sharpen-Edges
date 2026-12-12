@@ -1,0 +1,10 @@
+{
+  "Sharpen Edges": "邊緣銳利化",
+  "Start new sharpening with Steady on": "新的銳利化預設開啟「穩定」",
+  "Steady eases each edge test in, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less; it sharpens a little less at the same amount. Photos already sharpened keep their own setting.": "「穩定」會讓每次邊緣判斷逐漸生效，因此編輯中其他地方的小改動所翻轉的單一雜訊像素會少得多，幅度也更小；相同數量下銳利化稍弱一些。已銳利化的相片保留各自的設定。",
+  "Iterations": "迭代次數",
+  "Amount": "數量",
+  "Luminance only": "僅明亮度",
+  "Steady": "穩定",
+  "Eases each edge test in instead of switching it, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less. Sharpens a little less at the same amount.": "讓每次邊緣判斷逐漸生效，而非直接切換，因此編輯中其他地方的小改動所翻轉的單一雜訊像素會少得多，幅度也更小。相同數量下銳利化稍弱一些。"
+}

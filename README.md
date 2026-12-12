@@ -34,6 +34,14 @@ sharpened keep their own setting.
 
 The panel also works inside a mask, so the sharpening can be local.
 
+## Languages
+
+From 1.1.0, on Safelight 3.2.11 or newer, the panel and Preferences ▸ Sharpen
+Edges follow Safelight's language: English, French, German, Simplified
+Chinese and Traditional Chinese. The translations are in `locales/`, keyed by
+the English text. Undo's step names stay in English, because they are saved
+with the edit.
+
 ## Notes
 
 - The sharpening hands on no change for lightness at L* 92 and up, or for the

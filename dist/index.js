@@ -96,7 +96,7 @@ function w() {
 	})), []), n;
 }
 function T() {
-	let { Slider: n } = S.components, { Stack: i, Toggle: a } = S.ui, o = S.develop.useParamScope(), s = w(), c = m(o.getParams()), l = b(o.getParams(), s), u = (e) => {
+	let { Slider: n } = S.components, { Stack: i, Toggle: a } = S.ui, o = S.develop.useParamScope(), s = w(), c = m(o.getParams()), l = b(o.getParams(), s), u = S.i18n.useT(), h = (e) => {
 		let t = o.getParams(), n = {
 			...m(t),
 			...e
@@ -111,40 +111,40 @@ function T() {
 		gap: 6,
 		style: o.maskId === null ? { padding: 12 } : void 0
 	}, /* @__PURE__ */ x.createElement(i, { gap: 2 }, /* @__PURE__ */ x.createElement(n, {
-		label: "Iterations",
+		label: u("Iterations"),
 		value: c.passes,
 		min: t.passes.min,
 		max: t.passes.max,
 		step: 1,
 		defaultValue: e.passes,
-		onChange: (e) => u({ passes: p("passes", e) }),
+		onChange: (e) => h({ passes: p("passes", e) }),
 		onCommit: () => o.commit("Sharpen Edges: iterations")
 	}), /* @__PURE__ */ x.createElement(n, {
-		label: "Amount",
+		label: u("Amount"),
 		value: c.amount,
 		min: t.amount.min,
 		max: t.amount.max,
 		step: 1,
 		defaultValue: e.amount,
-		onChange: (e) => u({ amount: p("amount", e) }),
+		onChange: (e) => h({ amount: p("amount", e) }),
 		onCommit: () => o.commit("Sharpen Edges: amount")
 	})), /* @__PURE__ */ x.createElement(a, {
-		label: "Luminance only",
+		label: u("Luminance only"),
 		checked: c.luminanceOnly,
 		onChange: (e) => {
-			u({ luminanceOnly: e }), o.commit("Sharpen Edges: luminance only");
+			h({ luminanceOnly: e }), o.commit("Sharpen Edges: luminance only");
 		}
 	}), /* @__PURE__ */ x.createElement("div", {
 		style: {
 			display: "flex",
 			flexDirection: "column"
 		},
-		title: "Eases each edge test in instead of switching it, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less. Sharpens a little less at the same amount."
+		title: u("Eases each edge test in instead of switching it, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less. Sharpens a little less at the same amount.")
 	}, /* @__PURE__ */ x.createElement(a, {
-		label: "Steady",
+		label: u("Steady"),
 		checked: l,
 		onChange: (e) => {
-			u({ steady: e }), o.commit("Sharpen Edges: steady");
+			h({ steady: e }), o.commit("Sharpen Edges: steady");
 		}
 	})));
 }

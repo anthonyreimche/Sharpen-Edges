@@ -28,7 +28,7 @@ import { EXT_ID as EXTENSION_ID } from "../../src/params";
 /** The members of SafelightAPI this fake implements, typed against the real thing. */
 type FakeMembers = Pick<
   SafelightAPI,
-  "version" | "extensionId" | "react" | "registerPanel" | "registerProcessingStage" | "unregisterProcessingStage" | "registerSettings"
+  "version" | "extensionId" | "react" | "registerPanel" | "registerProcessingStage" | "unregisterProcessingStage" | "registerSettings" | "i18n"
 > & {
   settings: Pick<SafelightAPI["settings"], "get" | "onChange">;
   components: Pick<SafelightAPI["components"], "Slider">;
@@ -68,16 +68,33 @@ export interface Rig {
   settingsSections: SettingsContribution[];
   /** Changes one of the extension's preferences, as Preferences would, and tells the listeners. */
   setSetting(key: string, value: unknown): void;
+  /** Every key the extension asked api.i18n for, in any language. */
+  asked: Set<string>;
 }
+
+/** Fills `{name}` placeholders the way core does; plural forms aren't needed here. */
+const fill = (text: string, values?: Readonly<Record<string, string | number>>): string =>
+  text.replace(/\{(\w+)\}/g, (token, name: string) => (values?.[name] === undefined ? token : String(values[name])));
 
 /**
  * `maskId`: the scope the panel is drawn in, null for the photo's own (the
- * dock). `settings`: the extension's stored preferences, by key.
+ * dock). `settings`: the extension's stored preferences, by key. `messages`:
+ * the locale file of `language`; a key it lacks shows as the English.
  */
 export function fakeApi(
   initial: Record<string, unknown> = {},
-  { maskId = null, settings = {} }: { maskId?: string | null; settings?: Record<string, unknown> } = {},
+  {
+    maskId = null,
+    settings = {},
+    language = "en",
+    messages = {},
+  }: { maskId?: string | null; settings?: Record<string, unknown>; language?: string; messages?: Record<string, string> } = {},
 ): Rig {
+  const asked = new Set<string>();
+  const t = (key: string, values?: Readonly<Record<string, string | number>>): string => {
+    asked.add(key);
+    return fill(messages[key] ?? key, values);
+  };
   const panels: PanelContribution[] = [];
   const settingsSections: SettingsContribution[] = [];
   const stages: ProcessingStageContribution[] = [];
@@ -138,6 +155,13 @@ export function fakeApi(
     },
     unregisterProcessingStage: (id) => void unregistered.push(id),
     registerSettings: (c) => void settingsSections.push(c),
+    i18n: {
+      t,
+      useT: () => t,
+      language: () => language,
+      useLanguage: () => language,
+      onChange: () => () => {},
+    },
     settings: {
       get: <T>(key: string, fallback: T): T => (key in settings ? (settings[key] as T) : fallback),
       onChange: (cb) => {
@@ -162,6 +186,7 @@ export function fakeApi(
     setMasks: (masks) => develop.setState({ params: { masks } }),
     maskBag: (id) => develop.getState().params.masks.find((m) => m.id === id)?.bag,
     settingsSections,
+    asked,
     setSetting: (key, value) => {
       settings[key] = value;
       for (const cb of settingsListeners) cb(key, value);

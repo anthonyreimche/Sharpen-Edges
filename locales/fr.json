@@ -1,0 +1,10 @@
+{
+  "Sharpen Edges": "Netteté des contours",
+  "Start new sharpening with Steady on": "Activer « Stable » pour toute nouvelle netteté",
+  "Steady eases each edge test in, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less; it sharpens a little less at the same amount. Photos already sharpened keep their own setting.": "« Stable » introduit progressivement chaque test de contour : une petite modification ailleurs dans la retouche fait basculer bien moins de pixels bruités isolés, et moins fortement ; la netteté est un peu plus faible à quantité égale. Les photos déjà accentuées conservent leur propre réglage.",
+  "Iterations": "Itérations",
+  "Amount": "Quantité",
+  "Luminance only": "Luminance seule",
+  "Steady": "Stable",
+  "Eases each edge test in instead of switching it, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less. Sharpens a little less at the same amount.": "Introduit progressivement chaque test de contour au lieu de le basculer d'un coup : une petite modification ailleurs dans la retouche fait basculer bien moins de pixels bruités isolés, et moins fortement. La netteté est un peu plus faible à quantité égale."
+}

@@ -29,6 +29,7 @@ export function SharpenEdgesPanel() {
   const preferred = useSteadyPreference();
   const params = readParams(scope.getParams());
   const steady = shownSteady(scope.getParams(), preferred);
+  const t = api.i18n.useT();
 
   // The first change to an edit not yet sharpened also writes the Steady it shows, when that is the preference's on.
   const change = (patch: Partial<Params>) => {
@@ -44,7 +45,7 @@ export function SharpenEdgesPanel() {
     <Stack gap={6} style={scope.maskId === null ? { padding: 12 } : undefined}>
       <Stack gap={2}>
         <Slider
-          label="Iterations"
+          label={t("Iterations")}
           value={params.passes}
           min={RANGES.passes.min}
           max={RANGES.passes.max}
@@ -54,7 +55,7 @@ export function SharpenEdgesPanel() {
           onCommit={() => scope.commit("Sharpen Edges: iterations")}
         />
         <Slider
-          label="Amount"
+          label={t("Amount")}
           value={params.amount}
           min={RANGES.amount.min}
           max={RANGES.amount.max}
@@ -65,7 +66,7 @@ export function SharpenEdgesPanel() {
         />
       </Stack>
       <Toggle
-        label="Luminance only"
+        label={t("Luminance only")}
         checked={params.luminanceOnly}
         onChange={(luminanceOnly) => {
           change({ luminanceOnly });
@@ -76,9 +77,11 @@ export function SharpenEdgesPanel() {
           wrapper from adding a line box and lets the switch span the row. */}
       <div
         style={{ display: "flex", flexDirection: "column" }}
-        title="Eases each edge test in instead of switching it, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less. Sharpens a little less at the same amount.">
+        title={t(
+          "Eases each edge test in instead of switching it, so a small change elsewhere in the edit flips far fewer single noisy pixels, and by less. Sharpens a little less at the same amount.",
+        )}>
         <Toggle
-          label="Steady"
+          label={t("Steady")}
           checked={steady}
           onChange={(on) => {
             change({ steady: on });
